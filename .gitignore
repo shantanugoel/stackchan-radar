@@ -1,0 +1,17 @@
+# PlatformIO
+.pio/
+.pioenvs/
+.piolibdeps/
+.vscode/.browse.c_cpp.db*
+.vscode/c_cpp_properties.json
+.vscode/launch.json
+.vscode/ipch/
+
+# Secrets (WiFi credentials) — never commit
+include/secrets.h
+
+# Native test build artifacts
+native_test/build/
+*.o
+*.out
+a.out

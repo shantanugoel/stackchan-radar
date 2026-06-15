@@ -1,0 +1,171 @@
+# StackChan Radar 📡
+
+A super-retro, green-phosphor **air-traffic radar** for the
+[M5Stack StackChan](https://docs.m5stack.com/en/StackChan) desktop robot
+(CoreS3 / ESP32-S3). It pulls live aircraft positions from the
+[**adsb.fi**](https://adsb.fi) open-data network and paints every plane near
+your home on a CRT-style radar scope — sweep line, phosphor blips, range rings,
+the works.
+
+Flip on **head-tracking** and StackChan physically **pans and tilts its face to
+point at the nearest plane overhead**, holding the lock until that aircraft
+leaves range or a closer one takes over.
+
+![StackChan Radar scope preview](docs/preview.png)
+
+> *Preview rendered by `tools/generate_preview.py` from a real captured adsb.fi
+> response (102 aircraft near London), using the same polar math and layout as
+> the firmware. On-device it animates: the sweep rotates and blips flare as it
+> passes. Regenerate with `python tools/generate_preview.py`.*
+
+> **Data:** aircraft data comes from **adsb.fi** open data. Personal,
+> non-commercial use only, rate-limited to 1 request/second. The on-screen HUD
+> credits `DATA: ADSB.FI` as required by their terms. Consider
+> [feeding adsb.fi](https://adsb.fi) if you find this useful.
+
+---
+
+## Features
+
+- **Retro CRT radar** on the 320×240 LCD: rotating comet-tail sweep, glowing
+  blips with phosphor persistence (they flare as the sweep passes), concentric
+  range rings + NM labels, N/E/S/W compass, scanlines, vignette flicker and
+  faint radar noise.
+- **Live ADS-B** from `adsb.fi` `/v3` endpoint, centred on your home position.
+- **Per-contact detail**: callsign, flight level, heading vector; the nearest
+  few contacts are labelled to avoid clutter.
+- **Toggleable head-tracking** (tap the screen): smooth, rate-limited pan/tilt
+  toward the nearest *reachable* aircraft, with **hysteresis** so the head
+  doesn't twitch between targets, and an amber **target reticle** on screen.
+- **Hardware-safe**: the tilt servo is hard-clamped to 5–85°, NaN/∞ servo
+  commands are rejected, and tracking boots **OFF**.
+- **Robust networking**: streaming JSON parse (never buffers the >100 KB
+  response), polite polling with exponential backoff, WiFi auto-reconnect.
+- **Host-tested core**: the geometry, target-selection, servo math and the
+  ADS-B parser are pure C++ and covered by unit tests that run on your PC.
+
+---
+
+## Hardware
+
+- **M5Stack StackChan** (SKU K151) built around **M5Stack CoreS3**
+  (ESP32-S3, 8 MB PSRAM, 320×240 ILI9342C LCD, FT6336U touch, WiFi).
+- Two body servos: **X = pan** (horizontal), **Y = tilt** (vertical).
+
+> ⚠️ **Servo safety.** Per M5Stack, the Y (tilt) servo must stay within
+> **5–85°** or it can stall and be permanently damaged. This firmware clamps Y
+> to that range in the servo driver itself. Never force the head by hand while
+> powered.
+
+### Servo pins
+
+Defaults are `X = GPIO1`, `Y = GPIO2` (common on the official CoreS3 StackChan).
+Different community bodies use `13/14` or `33/32`. **Verify yours** and set
+`SERVO_X_PIN` / `SERVO_Y_PIN` in `include/config.h`. Wrong pins simply mean the
+head won't move — the radar still works.
+
+---
+
+## Setup
+
+### 1. Configure your location
+
+Edit `include/config.h`:
+
+```c
+#define HOME_LAT          51.4700   // your latitude  (decimal degrees)
+#define HOME_LON          -0.4500   // your longitude (decimal degrees)
+#define HOME_ELEV_FT      0.0       // your altitude above sea level (feet)
+#define HOME_HEADING_DEG  0.0       // compass heading the face looks at when centred
+#define RADAR_RANGE_NM    60.0      // outer ring / fetch radius (NM)
+```
+
+`HOME_HEADING_DEG` is the key tracking parameter: it's the compass direction
+StackChan's face points when the pan servo is centred. 0 = North, 90 = East,
+180 = South, 270 = West. With a standard 180° pan servo the head can track
+targets within ±90° of this heading; others are shown on the scope but skipped
+for tracking (HUD shows `TRK ON*` when the current best target is out of reach).
+
+### 2. Add WiFi credentials
+
+```bash
+cp include/secrets.example.h include/secrets.h
+# edit include/secrets.h  (git-ignored — never committed)
+```
+
+### 3. Build & flash (PlatformIO)
+
+```bash
+pio run                 # build
+pio run -t upload       # flash over USB-C
+pio device monitor      # serial logs @ 115200
+```
+
+### 4. Use it
+
+- The scope starts sweeping as soon as WiFi connects and data arrives.
+- **Tap the touchscreen** to toggle head-tracking (`TRK OFF` ↔ `TRK ON`).
+- The bottom HUD shows contact count, the tracked/nearest target
+  (callsign, distance, bearing, elevation), WiFi state, and the data source.
+
+---
+
+## Host unit tests (no hardware required)
+
+The pure logic — geodesy, pointing/servo math, hysteresis, the aircraft store
+and the ADS-B parser — is tested on your PC against a **real captured adsb.fi
+response** (`native_test/fixtures/adsb_sample.json`).
+
+```bash
+./native_test/run.sh
+```
+
+```
+[core]    150 passed, 0 failed
+[admit]    12 passed, 0 failed
+[tracker]  13 passed, 0 failed
+[parser]   40 passed, 0 failed
+```
+
+---
+
+## How it works
+
+```
+adsb.fi /v3 ──HTTPS──▶ adsb_client ──stream──▶ adsb_parser ──▶ AircraftStore
+                                                                    │
+                                          ┌─────────────────────────┤
+                                          ▼                         ▼
+                                     radar (LCD)              tracker (pure)
+                                                                    │ pan/tilt
+                                                                    ▼
+                                                         servo_ctl (clamp 5–85°)
+```
+
+- **`src/geo.h`** — haversine distance, bearing, elevation, angle wrapping,
+  polar→screen mapping. Pure, unit-tested.
+- **`src/pointing.h`** — bearing→pan with reachability, elevation→tilt with a
+  hard safety clamp, nearest-target selection with hysteresis, rate-limited
+  deadbanded stepping. Pure, unit-tested.
+- **`src/aircraft.h`** — fixed-capacity store that keeps the *nearest* contacts
+  (evicts the farthest when full). Pure, unit-tested.
+- **`src/adsb_parser.h`** — defensive, filtered streaming JSON parse
+  (handles `alt_baro:"ground"`, missing fields, `dir`/`dst` fallback to
+  lat/lon). Pure, unit-tested.
+- **`src/tracker.h`** — stateful controller wiring it together. Pure, tested.
+- **`src/adsb_client.*`, `src/servo_ctl.*`, `src/radar.*`, `src/main.cpp`** —
+  the device layer (networking, servos, rendering, orchestration).
+
+Key tunables (ranges, poll interval, servo limits, sweep speed, CRT effects)
+all live in `include/config.h`.
+
+---
+
+## Credits & licence
+
+- Aircraft data: **[adsb.fi](https://adsb.fi)** open data (personal,
+  non-commercial). Please respect their [terms](https://github.com/adsbfi/opendata).
+- Built for the wonderful **[StackChan](https://github.com/m5stack/StackChan)**
+  community by M5Stack and contributors.
+
+Released under the MIT License — see `LICENSE`.
