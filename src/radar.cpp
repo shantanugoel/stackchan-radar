@@ -185,12 +185,20 @@ void Radar::drawHud(AircraftStore& store, const Tracker::Status& tk,
   const uint16_t lo  = phosphor(0.55f);
   canvas_.setTextSize(1);
 
-  // Top bar.
+  // Top bar: title, live heading + source, range.
   canvas_.setTextColor(hi);
   canvas_.drawString("STACKCHAN RADAR", 3, 3);
+  const char* hmode = net.headingMode == 1 ? "AUT"
+                    : net.headingMode == 2 ? "IMU" : "MAN";
+  char hdg[20];
+  if (net.headingMode != 0 && !net.magValid)
+    snprintf(hdg, sizeof(hdg), "HDG --- %s", hmode);   // IMU mode but no mag yet
+  else
+    snprintf(hdg, sizeof(hdg), "HDG %03d %s", (int)lround(geo::wrap360(net.headingDeg)), hmode);
+  canvas_.setTextColor(lo);
+  canvas_.drawString(hdg, W / 2 - 36, 3);
   char rng[20];
   snprintf(rng, sizeof(rng), "RNG %dNM", (int)RADAR_RANGE_NM);
-  canvas_.setTextColor(lo);
   canvas_.drawString(rng, W - 56, 3);
   canvas_.drawFastHLine(0, 13, W, phosphor(0.3f));
 
@@ -253,6 +261,30 @@ void Radar::drawCrt() {
 #endif
 }
 
+void Radar::drawCalib(const RadarNet& net) {
+  const int W = M5.Display.width();
+  const int H = M5.Display.height();
+  canvas_.fillRect(0, 0, W, H, canvas_.color565(0, 6, 0));
+  const uint16_t amber = canvas_.color565(255, 140, 40);
+  const uint16_t hi = phosphor(0.85f);
+  // Spinning ring to invite a figure-8 rotation.
+  for (int a = 0; a < 360; a += 18) {
+    float r1 = geo::deg2rad(a + (millis() / 6) % 360);
+    canvas_.drawLine(cx_, cy_, cx_ + r_ * 0.7f * sinf(r1), cy_ - r_ * 0.7f * cosf(r1), phosphor(0.25f));
+  }
+  canvas_.setTextSize(2);
+  canvas_.setTextColor(amber);
+  canvas_.drawString("CALIBRATING", cx_ - 66, cy_ - 40);
+  canvas_.setTextSize(1);
+  canvas_.setTextColor(hi);
+  canvas_.drawString("Rotate StackChan slowly in a", cx_ - 84, cy_ - 8);
+  canvas_.drawString("figure-8 until this finishes", cx_ - 84, cy_ + 4);
+  char t[20];
+  snprintf(t, sizeof(t), "%d s", net.calibSecLeft);
+  canvas_.setTextSize(2);
+  canvas_.drawString(t, cx_ - 12, cy_ + 24);
+}
+
 void Radar::render(AircraftStore& store, const Tracker::Status& tk,
                    const RadarNet& net, uint32_t nowMs) {
   if (!ready_) return;
@@ -260,6 +292,13 @@ void Radar::render(AircraftStore& store, const Tracker::Status& tk,
   float dt = (now - lastFrameMs_) / 1000.0f;
   if (dt < 0 || dt > 1.0f) dt = 0.0f;
   lastFrameMs_ = now;
+
+  if (net.calibrating) {           // dedicated full-screen calibration view
+    drawCalib(net);
+    drawCrt();
+    canvas_.pushSprite(0, 0);
+    return;
+  }
 
   sweepDeg_ = (float)geo::wrap360(sweepDeg_ + SWEEP_DEG_PER_SEC * dt);
   // Subtle CRT brightness flicker.

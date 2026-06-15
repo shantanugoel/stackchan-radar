@@ -52,6 +52,23 @@
 // Tracking is OFF at boot for safety. Tap the screen to toggle it.
 #define TRACKING_DEFAULT_ON false
 
+// ======================= HEADING SOURCE =================
+// How the "home heading" (compass bearing the face points when pan is centred)
+// is determined. This is what lets tracking convert a plane's bearing into a
+// pan angle. Choose one of the three modes:
+#define HEADING_MODE_MANUAL  0   // use HOME_HEADING_DEG from secrets.h
+#define HEADING_MODE_AUTO    1   // derive continuously from the IMU magnetometer
+#define HEADING_MODE_READOUT 2   // track with manual value, but SHOW live IMU heading to help you measure it
+#define HEADING_MODE         HEADING_MODE_AUTO   // <-- default: live auto-heading
+
+// AUTO/READOUT tuning. The IMU sits in the moving head, so we back out the pan
+// offset to estimate the body heading and low-pass it for stability.
+#define HEADING_FILTER_ALPHA 0.05   // 0..1 smoothing (smaller = smoother/slower)
+#define HEADING_OFFSET_DEG   0.0    // constant correction added to the IMU heading
+#define HEADING_INVERT       0      // set 1 if the IMU heading turns the wrong way
+#define MAG_CALIB_STRENGTH   64     // M5Unified magnetometer calibration strength
+#define MAG_CALIB_SECONDS    12     // figure-8 calibration duration (long-press to start)
+
 // ======================= AESTHETIC ======================
 #define SWEEP_DEG_PER_SEC  90.0     // radar sweep speed
 #define RADAR_TARGET_FPS   24

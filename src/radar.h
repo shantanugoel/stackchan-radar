@@ -13,6 +13,12 @@ struct RadarNet {
   bool     lastFetchOk = false;
   uint32_t lastUpdateMs = 0;   // millis() of last successful fetch
   int      httpCode = 0;
+  // Heading source state (IMU compass feature).
+  int      headingMode = 0;    // 0=MANUAL, 1=AUTO, 2=READOUT
+  double   headingDeg = 0;     // heading currently shown (in-use or live IMU)
+  bool     magValid = false;   // IMU magnetometer producing data
+  bool     calibrating = false;
+  int      calibSecLeft = 0;
 };
 
 class Radar {
@@ -30,6 +36,7 @@ class Radar {
   void drawHud(AircraftStore& store, const Tracker::Status& tk,
                const RadarNet& net, uint32_t nowMs);
   void drawCrt();
+  void drawCalib(const RadarNet& net);
 
   M5Canvas canvas_{&M5.Display};
   bool   ready_ = false;

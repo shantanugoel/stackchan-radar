@@ -102,14 +102,33 @@ cp include/secrets.example.h include/secrets.h
   simply aim the face at North and use `0`. This is the key tracking parameter:
   with a standard 180° pan servo the head can track targets within ±90° of this
   heading; others are shown on the scope but skipped for tracking (HUD shows
-  `TRK ON*` when the best target is out of pan reach). *(Auto-reading this from
-  the 9-axis IMU magnetometer is possible but needs calibration and is disturbed
-  by the servos/speaker — a phone compass is simpler and more reliable.)*
+  `TRK ON*` when the best target is out of pan reach).
 
 Other non-private tunables (ranges, poll interval, servo pins/limits, sweep
 speed, CRT effects) are in `include/config.h`.
 
-### 2. Build & flash (PlatformIO)
+### 2. Heading source — manual, auto (IMU), or readout helper
+
+How the firmware knows which way the face points (`HEADING_MODE` in
+`include/config.h`):
+
+| Mode | What it does |
+| --- | --- |
+| `HEADING_MODE_AUTO` *(default)* | Continuously derives the body heading from the **9-axis IMU magnetometer** — no manual value needed. The IMU is in the moving head, so the firmware backs out the live pan offset to estimate the body heading and low-pass filters it (open-loop, so there's no servo↔compass oscillation). |
+| `HEADING_MODE_MANUAL` | Uses `HOME_HEADING_DEG` from `secrets.h`. Most predictable; no IMU involved. |
+| `HEADING_MODE_READOUT` | Tracks using the manual value **but shows the live IMU heading** on the HUD so you can measure the right number and paste it into `secrets.h`. |
+
+The HUD shows `HDG nnn AUT/MAN/IMU`. In any IMU mode, **long-press the screen**
+to run a **figure-8 magnetometer calibration** (rotate StackChan slowly for a
+few seconds; the result is saved to flash and reloaded on boot).
+
+Because the magnetometer's absolute orientation/sign depends on the build and is
+disturbed by the servos/speaker, two trims are provided: `HEADING_OFFSET_DEG`
+(constant correction) and `HEADING_INVERT`. Use `READOUT` mode to dial them in,
+then switch to `AUTO`. If you'd rather not bother, set `HEADING_MODE_MANUAL` and
+measure once with a phone compass.
+
+### 3. Build & flash (PlatformIO)
 
 ```bash
 pio run                 # build
@@ -117,12 +136,14 @@ pio run -t upload       # flash over USB-C
 pio device monitor      # serial logs @ 115200
 ```
 
-### 3. Use it
+### 4. Use it
 
 - The scope starts sweeping as soon as WiFi connects and data arrives.
-- **Tap the touchscreen** to toggle head-tracking (`TRK OFF` ↔ `TRK ON`).
+- **Short tap** the touchscreen to toggle head-tracking (`TRK OFF` ↔ `TRK ON`).
+- **Long press** to start IMU magnetometer calibration (in AUTO/READOUT modes).
 - The bottom HUD shows contact count, the tracked/nearest target
-  (callsign, distance, bearing, elevation), WiFi state, and the data source.
+  (callsign, distance, bearing, elevation), WiFi state, and the data source;
+  the top HUD shows the live heading + source.
 
 ---
 
@@ -137,10 +158,10 @@ response** (`native_test/fixtures/adsb_sample.json`).
 ```
 
 ```
-[core]    150 passed, 0 failed
+[core]    160 passed, 0 failed
 [admit]    12 passed, 0 failed
-[tracker]  13 passed, 0 failed
-[parser]   40 passed, 0 failed
+[tracker]  15 passed, 0 failed
+[parser]   50 passed, 0 failed
 ```
 
 ---
@@ -169,6 +190,10 @@ adsb.fi /v3 ──HTTPS──▶ adsb_client ──stream──▶ adsb_parser �
   (handles `alt_baro:"ground"`, missing fields, `dir`/`dst` fallback to
   lat/lon). Pure, unit-tested.
 - **`src/tracker.h`** — stateful controller wiring it together. Pure, tested.
+- **`src/heading.h`** — tilt-compensated IMU compass math + body-heading estimate
+  (backs out the pan offset) + wrap-safe low-pass. Pure, unit-tested.
+- **`src/compass.*`** — M5Unified IMU wrapper: magnetometer heading + figure-8
+  calibration saved to NVS (device).
 - **`src/adsb_client.*`, `src/servo_ctl.*`, `src/radar.*`, `src/main.cpp`** —
   the device layer (networking, servos, rendering, orchestration).
 

@@ -43,6 +43,10 @@ class Tracker {
   double tiltDeg() const { return tilt_; }
   const char* currentHex() const { return currentHex_; }
 
+  // Update the body heading reference at runtime (used by IMU auto-heading).
+  void setHomeHeading(double deg) { cfg_.point.homeHeadingDeg = geo::wrap360(deg); }
+  double homeHeading() const { return cfg_.point.homeHeadingDeg; }
+
   // Advance one control cycle. `enabled` is the tracking toggle. `nowMs` lets us
   // age positions by real elapsed time since the last fetch.
   Status update(AircraftStore& store, bool enabled, uint32_t nowMs) {

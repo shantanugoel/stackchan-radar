@@ -3,6 +3,7 @@
 #include "geo.h"
 #include "pointing.h"
 #include "aircraft.h"
+#include "heading.h"
 
 static void test_geo() {
   using namespace geo;
@@ -126,9 +127,38 @@ static void test_store() {
   CHECK(full.upsert("overflow") == nullptr);  // full -> null, dropped gracefully
 }
 
+static void test_heading() {
+  using namespace heading;
+  // Level device (az = 1g). Field along +X -> North -> heading 0.
+  CHECK_NEAR(tiltCompensatedHeading(0, 0, 1, 1, 0, 0), 0, 1e-6);
+  // Field along +Y -> heading 270 (mounting handled by offset in compass.cpp).
+  CHECK_NEAR(tiltCompensatedHeading(0, 0, 1, 0, 1, 0), 270, 1e-6);
+  // Field along -X -> heading 180.
+  CHECK_NEAR(tiltCompensatedHeading(0, 0, 1, -1, 0, 0), 180, 1e-6);
+  // Pitched forward 30deg but field still magnetic-North-ish: tilt compensation
+  // should keep heading near 0 (within a few degrees) rather than swinging wildly.
+  {
+    double p = geo::deg2rad(30);
+    double ax = -std::sin(p), az = std::cos(p);           // gravity tilts into X
+    double mx = std::cos(p), mz = std::sin(p), my = 0.0;   // field tilts with it
+    CHECK_NEAR(tiltCompensatedHeading(ax, 0, az, mx, my, mz), 0, 2.0);
+  }
+
+  // bodyFromImu: face heading 100, pan 120 (center 90, sign +1) -> offset 30 -> body 70.
+  CHECK_NEAR(bodyFromImu(100, 120, 90, 1.0), 70, 1e-9);
+  CHECK_NEAR(bodyFromImu(100, 60, 90, 1.0), 130, 1e-9);   // head turned the other way
+  CHECK_NEAR(bodyFromImu(5, 120, 90, 1.0), 335, 1e-9);    // wraps below 0
+
+  // lowpass: wrap-safe across 0/360.
+  CHECK_NEAR(lowpass(350, 10, 0.5), 0, 1e-9);
+  CHECK_NEAR(lowpass(10, 350, 0.5), 0, 1e-9);
+  CHECK_NEAR(lowpass(100, 100, 0.1), 100, 1e-9);
+}
+
 int main() {
   test_geo();
   test_pointing();
   test_store();
+  test_heading();
   return t::summary("core");
 }
