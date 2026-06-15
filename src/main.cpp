@@ -13,6 +13,9 @@
 #include <M5Unified.h>
 #include <WiFi.h>
 #include <Preferences.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+#include <freertos/task.h>
 
 #include "config.h"
 #include "secrets.h"
@@ -44,6 +47,14 @@ uint32_t g_lastFrameMs   = 0;
 uint32_t g_lastFetchMs   = 0;
 uint32_t g_fetchBackoff  = 0;
 uint32_t g_lastWifiTryMs = 0;
+
+SemaphoreHandle_t g_fetchMutex = nullptr;
+TaskHandle_t      g_fetchTask  = nullptr;
+AircraftStore     g_fetchStore;
+AdsbClient::Result g_fetchResult;
+uint32_t          g_fetchStartedMs = 0;
+bool              g_fetchActive = false;  // background task is running
+bool              g_fetchReady  = false;  // result is waiting to be adopted
 
 double   g_autoHeading     = HOME_HEADING_DEG;  // filtered body heading estimate
 bool     g_autoHeadingInit = false;
@@ -114,6 +125,75 @@ void cycleHeadingMode() {
   g_prefs.putUChar("hmode", (uint8_t)g_headingMode);
   applyHeadingMode();
 }
+
+void adsbFetchTask(void*) {
+  const uint32_t startedMs = g_fetchStartedMs;
+  AdsbClient::Result r = g_adsb.fetch(g_fetchStore, startedMs);
+
+  if (g_fetchMutex) xSemaphoreTake(g_fetchMutex, portMAX_DELAY);
+  g_fetchResult = r;
+  g_fetchActive = false;
+  g_fetchReady = true;
+  g_fetchTask = nullptr;
+  if (g_fetchMutex) xSemaphoreGive(g_fetchMutex);
+
+  vTaskDelete(nullptr);
+}
+
+bool startAdsbFetch(uint32_t nowMs) {
+  if (!g_fetchMutex) return false;
+
+  xSemaphoreTake(g_fetchMutex, portMAX_DELAY);
+  if (g_fetchActive || g_fetchReady) {
+    xSemaphoreGive(g_fetchMutex);
+    return false;
+  }
+
+  g_fetchStore = g_store;  // task works on a snapshot; render keeps using g_store
+  g_fetchResult = AdsbClient::Result{};
+  g_fetchStartedMs = nowMs;
+  g_fetchActive = true;
+  xSemaphoreGive(g_fetchMutex);
+
+  BaseType_t ok = xTaskCreatePinnedToCore(
+      adsbFetchTask, "adsb_fetch", 12288, nullptr, 1, &g_fetchTask, 0);
+  if (ok == pdPASS) return true;
+
+  xSemaphoreTake(g_fetchMutex, portMAX_DELAY);
+  g_fetchActive = false;
+  g_fetchTask = nullptr;
+  xSemaphoreGive(g_fetchMutex);
+  return false;
+}
+
+bool adoptAdsbFetch() {
+  if (!g_fetchMutex) return false;
+
+  xSemaphoreTake(g_fetchMutex, portMAX_DELAY);
+  if (!g_fetchReady) {
+    xSemaphoreGive(g_fetchMutex);
+    return false;
+  }
+
+  const AdsbClient::Result r = g_fetchResult;
+  const uint32_t startedMs = g_fetchStartedMs;
+  if (r.ok && r.httpCode == 200) {
+    g_store = g_fetchStore;
+  }
+  g_fetchReady = false;
+  xSemaphoreGive(g_fetchMutex);
+
+  g_net.httpCode = r.httpCode;
+  if (r.ok && r.httpCode == 200) {
+    g_net.lastFetchOk = true;
+    g_net.lastUpdateMs = startedMs;
+    g_fetchBackoff = 0;
+  } else {
+    g_net.lastFetchOk = false;
+    g_fetchBackoff = g_fetchBackoff ? std::min<uint32_t>(g_fetchBackoff * 2, 30000) : 3000;
+  }
+  return true;
+}
 }  // namespace
 
 void setup() {
@@ -129,6 +209,7 @@ void setup() {
   splash("Booting...");
   g_servo.begin();              // attaches + commands a safe pose immediately
   g_announcer.begin();
+  g_fetchMutex = xSemaphoreCreateMutex();
 
   splash("Connecting WiFi...");
   connectWifi();
@@ -257,18 +338,9 @@ void loop() {
   g_net.rssi   = g_net.wifiUp ? WiFi.RSSI() : 0;
 
   // Poll adsb.fi on schedule (with exponential backoff on failure).
+  adoptAdsbFetch();
   if (g_net.wifiUp && now - g_lastFetchMs >= POLL_INTERVAL_MS + g_fetchBackoff) {
-    g_lastFetchMs = now;
-    AdsbClient::Result r = g_adsb.fetch(g_store, now);
-    g_net.httpCode = r.httpCode;
-    if (r.ok && r.httpCode == 200) {
-      g_net.lastFetchOk = true;
-      g_net.lastUpdateMs = now;
-      g_fetchBackoff = 0;
-    } else {
-      g_net.lastFetchOk = false;
-      g_fetchBackoff = g_fetchBackoff ? std::min<uint32_t>(g_fetchBackoff * 2, 30000) : 3000;
-    }
+    if (startAdsbFetch(now)) g_lastFetchMs = now;
   }
 
   // Expire stale contacts every frame so the scope reflects reality.
