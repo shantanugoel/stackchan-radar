@@ -1,6 +1,7 @@
 // servo_ctl.h — physical servo output layer. Final safety clamps, NaN/Inf
 // rejection, and graceful detach live here. This is the ONLY place that moves
-// the head; the tilt axis is hard-limited to protect the StackChan hardware.
+// the head; official StackChan uses its BSP serial-servo backend, with a PWM
+// fallback kept for community bodies.
 #pragma once
 
 class ServoCtl {

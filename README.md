@@ -34,7 +34,7 @@ leaves range or a closer one takes over.
 - **Live ADS-B** from `adsb.fi` `/v3` endpoint, centred on your home position.
 - **Per-contact detail**: callsign, flight level, heading vector; the nearest
   few contacts are labelled to avoid clutter.
-- **Toggleable head-tracking** (tap the screen): smooth, rate-limited pan/tilt
+- **Toggleable head-tracking** (tap the top head touch panel): smooth, rate-limited pan/tilt
   toward the nearest *reachable* aircraft, with **hysteresis** so the head
   doesn't twitch between targets, and an amber **target reticle** on screen.
 - **Hardware-safe**: the tilt servo is hard-clamped to 5–85°, NaN/∞ servo
@@ -50,19 +50,24 @@ leaves range or a closer one takes over.
 
 - **M5Stack StackChan** (SKU K151) built around **M5Stack CoreS3**
   (ESP32-S3, 8 MB PSRAM, 320×240 ILI9342C LCD, FT6336U touch, WiFi).
-- Two body servos: **X = pan** (horizontal), **Y = tilt** (vertical).
+- Official body serial servos: **X = pan/yaw** on the 360-degree feedback servo,
+  **Y = tilt/pitch** on the 90-degree feedback servo.
+- Top-mounted three-zone touch panel for tracking on/off.
 
 > ⚠️ **Servo safety.** Per M5Stack, the Y (tilt) servo must stay within
 > **5–85°** or it can stall and be permanently damaged. This firmware clamps Y
 > to that range in the servo driver itself. Never force the head by hand while
 > powered.
 
-### Servo pins
+### Servo backend
 
-Defaults are `X = GPIO1`, `Y = GPIO2` (common on the official CoreS3 StackChan).
-Different community bodies use `13/14` or `33/32`. **Verify yours** and set
-`SERVO_X_PIN` / `SERVO_Y_PIN` in `include/config.h`. Wrong pins simply mean the
-head won't move — the radar still works.
+The default `SERVO_BACKEND_STACKCHAN=1` is for the official K151/K151-R body. It
+uses the M5Stack StackChan BSP, which enables servo power through the body IO
+expander and drives the servos over the body UART (`G6/G7`).
+
+Set `SERVO_BACKEND_STACKCHAN=0` only for community bodies wired to plain PWM
+hobby servos, then set `SERVO_X_PIN` / `SERVO_Y_PIN` in `include/config.h`.
+Wrong backend or pins mean the radar still works but the head will not move.
 
 ---
 
@@ -97,12 +102,13 @@ cp include/secrets.example.h include/secrets.h
   correction (aircraft are thousands of feet up), so `0` is fine for most people.
   The CoreS3 has **no GPS or barometer**, so this can't be read automatically.
 - **Heading** — the compass direction StackChan's face points when the **pan
-  servo is centred**. Open a phone compass app, point it the way the face looks
+  servo is home/centred**. Open a phone compass app, point it the way the face looks
   (head centred), and read the bearing (0 = N, 90 = E, 180 = S, 270 = W). Or
   simply aim the face at North and use `0`. This is the key tracking parameter:
-  with a standard 180° pan servo the head can track targets within ±90° of this
-  heading; others are shown on the scope but skipped for tracking (HUD shows
-  `TRK ON*` when the best target is out of pan reach).
+  the stock StackChan backend can track targets roughly within ±128° of this
+  heading (PWM fallback with a standard 180° servo is ±90°); others are shown on
+  the scope but skipped for tracking (HUD shows `TRK ON*` when the best target is
+  out of pan reach).
 
 Other non-private tunables (ranges, poll interval, servo pins/limits, sweep
 speed, CRT effects) are in `include/config.h`.
@@ -142,7 +148,8 @@ pio device monitor      # serial logs @ 115200
 ### 4. Use it
 
 - The scope starts sweeping as soon as WiFi connects and data arrives.
-- **Short tap on the scope** toggles head-tracking (`TRK OFF` ↔ `TRK ON`).
+- **Short tap the top head touch panel** toggles head-tracking
+  (`TRK OFF` ↔ `TRK ON`). When switched off, the head eases back to front/home.
 - **Short tap on the heading readout** (top strip) cycles the heading mode
   (MANUAL → AUTO → READOUT), remembered across reboots.
 - **Long press** starts IMU magnetometer calibration (in AUTO/READOUT modes).

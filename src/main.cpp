@@ -4,8 +4,9 @@
 // retro radar, and (optionally) point the physical head at the nearest plane.
 //
 // Controls:
-//   - short tap  : toggle head-tracking (boots OFF)
-//   - long press : start IMU magnetometer figure-8 calibration (AUTO/READOUT modes)
+//   - top head touch: toggle head-tracking (boots OFF)
+//   - screen top tap : cycle heading mode
+//   - screen long press: start IMU magnetometer figure-8 calibration (AUTO/READOUT modes)
 //
 // Data: adsb.fi open data (personal, non-commercial). Attribution shown on-screen.
 #include <Arduino.h>
@@ -15,6 +16,9 @@
 
 #include "config.h"
 #include "secrets.h"
+#if SERVO_BACKEND_STACKCHAN
+#include <M5StackChan.h>
+#endif
 #include "aircraft.h"
 #include "tracker.h"
 #include "servo_ctl.h"
@@ -110,8 +114,12 @@ void cycleHeadingMode() {
 }  // namespace
 
 void setup() {
+#if SERVO_BACKEND_STACKCHAN
+  M5StackChan.begin();
+#else
   auto cfg = M5.config();
   M5.begin(cfg);
+#endif
   M5.Display.setRotation(1);
   M5.Display.setBrightness(180);
 
@@ -147,13 +155,22 @@ void setup() {
 }
 
 void loop() {
+#if SERVO_BACKEND_STACKCHAN
+  M5StackChan.update();
+#else
   M5.update();
+#endif
   const uint32_t now = millis();
 
   // Input (every loop, before the frame limiter so nothing is dropped):
+  //   top head touch                 -> toggle tracking
   //   short tap on the top HUD strip -> cycle heading mode
-  //   short tap elsewhere            -> toggle tracking
-  //   long press                     -> start IMU calibration (in AUTO/READOUT)
+  //   long press on screen           -> start IMU calibration (in AUTO/READOUT)
+#if SERVO_BACKEND_STACKCHAN
+  if (g_radarOk && !g_compass.calibrating() && M5StackChan.TouchSensor.wasClicked()) {
+    g_tracking = !g_tracking;
+  }
+#endif
   {
     auto td = M5.Touch.getDetail();
     const bool imuMode = (g_headingMode != HEADING_MODE_MANUAL) && g_compass.available();
@@ -175,8 +192,10 @@ void loop() {
         }
       } else if (g_pressY < 16) {  // short tap on the heading/HUD strip -> cycle mode
         cycleHeadingMode();
-      } else if (g_radarOk) {      // short tap on the scope -> toggle tracking
+#if !SERVO_BACKEND_STACKCHAN
+      } else if (g_radarOk) {      // PWM fallback: short tap on the scope -> toggle tracking
         g_tracking = !g_tracking;
+#endif
       }
     }
   }

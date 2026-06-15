@@ -23,33 +23,52 @@
 #define AIRCRAFT_TTL_MS    20000UL  // drop a contact not refreshed within this
 
 // ======================= SERVOS =========================
-// IMPORTANT: verify these GPIOs for your StackChan body before enabling tracking.
-// Official CoreS3 StackChan commonly uses GPIO1 (pan) / GPIO2 (tilt). Other
-// community builds use 13/14 or 33/32. Wrong pins just mean no movement.
+// Official StackChan K151 uses serial feedback servos on the body UART
+// (G6/G7), plus the body IO expander for motor power. Keep this enabled for
+// the stock hardware. Set to 0 only for community bodies wired to plain PWM
+// hobby servos.
+#define SERVO_BACKEND_STACKCHAN 1
+
+#if !SERVO_BACKEND_STACKCHAN
+// PWM fallback pins. Wrong pins mean the radar works but the head will not move.
 #define SERVO_X_PIN        1        // pan  (horizontal)
 #define SERVO_Y_PIN        2        // tilt (vertical)
+#endif
 
 #define SERVO_X_CENTER_DEG 90.0     // pan angle pointing straight ahead
-#define SERVO_X_MIN_DEG    0.0      // pan mechanical/usable minimum
-#define SERVO_X_MAX_DEG    180.0    // pan mechanical/usable maximum
 #define SERVO_X_SIGN       1.0      // set -1 if pan turns the wrong way
 
-// Tilt mapping. Y is SAFETY-LIMITED to [5,85] in hardware regardless of these.
+#if SERVO_BACKEND_STACKCHAN
+// StackChan native yaw range is -128..+128 degrees around home. The tracker
+// still uses SERVO_X_CENTER_DEG as "front", so these are expressed in that
+// same synthetic absolute space.
+#define SERVO_X_MIN_DEG    -38.0
+#define SERVO_X_MAX_DEG    218.0
+#define STACKCHAN_SERVO_SPEED 900   // BSP motion speed, 0..1000
+#else
+#define SERVO_X_MIN_DEG    0.0      // PWM pan mechanical/usable minimum
+#define SERVO_X_MAX_DEG    180.0    // PWM pan mechanical/usable maximum
+#endif
+
+// Tilt mapping. For the StackChan backend these synthetic angles are mapped to
+// native pitch 0..90 deg; for PWM, Y is SAFETY-LIMITED to [5,85] in hardware.
 #define SERVO_Y_HORIZON_DEG 60.0    // tilt angle when looking at the horizon (elev 0)
 #define SERVO_Y_UP_DEG      20.0    // tilt angle when looking up at ELEV_FULL_SCALE
 #define ELEV_FULL_SCALE_DEG 45.0    // elevation that maps to fully-up
 #define SERVO_Y_MIN_DEG    5.0      // hard safety floor — never command below
 #define SERVO_Y_MAX_DEG    85.0     // hard safety ceiling — never command above
 
+#if !SERVO_BACKEND_STACKCHAN
 #define SERVO_MIN_US       500      // pulse width at 0 deg
 #define SERVO_MAX_US       2400     // pulse width at 180 deg
+#endif
 
 // ======================= MOTION =========================
 #define SWITCH_MARGIN_NM   3.0      // hysteresis: rival must be this much closer
 #define SERVO_MAX_STEP_DEG 4.0      // per control tick (lower = slower/smoother)
 #define SERVO_DEADBAND_DEG 0.7      // ignore sub-degree jitter
 
-// Tracking is OFF at boot for safety. Tap the screen to toggle it.
+// Tracking is OFF at boot for safety. Tap the top head touch panel to toggle it.
 #define TRACKING_DEFAULT_ON false
 
 // ======================= HEADING SOURCE =================
