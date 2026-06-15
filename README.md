@@ -68,32 +68,48 @@ head won't move — the radar still works.
 
 ## Setup
 
-### 1. Configure your location
+### 1. Add WiFi + your home location (kept private)
 
-Edit `include/config.h`:
-
-```c
-#define HOME_LAT          51.4700   // your latitude  (decimal degrees)
-#define HOME_LON          -0.4500   // your longitude (decimal degrees)
-#define HOME_ELEV_FT      0.0       // your altitude above sea level (feet)
-#define HOME_HEADING_DEG  0.0       // compass heading the face looks at when centred
-#define RADAR_RANGE_NM    60.0      // outer ring / fetch radius (NM)
-```
-
-`HOME_HEADING_DEG` is the key tracking parameter: it's the compass direction
-StackChan's face points when the pan servo is centred. 0 = North, 90 = East,
-180 = South, 270 = West. With a standard 180° pan servo the head can track
-targets within ±90° of this heading; others are shown on the scope but skipped
-for tracking (HUD shows `TRK ON*` when the current best target is out of reach).
-
-### 2. Add WiFi credentials
+Your location lives in the **git-ignored** `include/secrets.h` so it is never
+committed. Copy the template and edit it:
 
 ```bash
 cp include/secrets.example.h include/secrets.h
 # edit include/secrets.h  (git-ignored — never committed)
 ```
 
-### 3. Build & flash (PlatformIO)
+```c
+#define WIFI_SSID         "your-wifi-ssid"
+#define WIFI_PASSWORD     "your-wifi-password"
+#define HOME_LAT          51.4700   // your latitude  (decimal degrees)
+#define HOME_LON          -0.4500   // your longitude (decimal degrees)
+#define HOME_ELEV_FT      0.0       // your ground elevation above sea level (feet)
+#define HOME_HEADING_DEG  0.0       // compass heading the face looks at when centred
+```
+
+**Finding each value:**
+
+- **Lat / lon** — right-click your home in Google Maps; the `lat, lon` is shown
+  (copy it). This is the centre of the radar.
+- **Elevation** — your *ground* height above sea level in feet. Use
+  [freemaptools elevation finder](https://www.freemaptools.com/elevation-finder.htm)
+  (it gives metres → multiply by 3.281) or Google Earth. It's only a small
+  correction (aircraft are thousands of feet up), so `0` is fine for most people.
+  The CoreS3 has **no GPS or barometer**, so this can't be read automatically.
+- **Heading** — the compass direction StackChan's face points when the **pan
+  servo is centred**. Open a phone compass app, point it the way the face looks
+  (head centred), and read the bearing (0 = N, 90 = E, 180 = S, 270 = W). Or
+  simply aim the face at North and use `0`. This is the key tracking parameter:
+  with a standard 180° pan servo the head can track targets within ±90° of this
+  heading; others are shown on the scope but skipped for tracking (HUD shows
+  `TRK ON*` when the best target is out of pan reach). *(Auto-reading this from
+  the 9-axis IMU magnetometer is possible but needs calibration and is disturbed
+  by the servos/speaker — a phone compass is simpler and more reliable.)*
+
+Other non-private tunables (ranges, poll interval, servo pins/limits, sweep
+speed, CRT effects) are in `include/config.h`.
+
+### 2. Build & flash (PlatformIO)
 
 ```bash
 pio run                 # build
@@ -101,7 +117,7 @@ pio run -t upload       # flash over USB-C
 pio device monitor      # serial logs @ 115200
 ```
 
-### 4. Use it
+### 3. Use it
 
 - The scope starts sweeping as soon as WiFi connects and data arrives.
 - **Tap the touchscreen** to toggle head-tracking (`TRK OFF` ↔ `TRK ON`).

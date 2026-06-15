@@ -1,17 +1,13 @@
-// config.h — all user-tunable settings in one place. No secrets here
-// (WiFi credentials live in the git-ignored secrets.h). Pure #defines so this
-// header stays dependency-free; main.cpp turns these into runtime configs.
+// config.h — all user-tunable settings in one place. No secrets here:
+// WiFi credentials AND your home location (HOME_*) live in the git-ignored
+// include/secrets.h so they are never committed. Pure #defines so this header
+// stays dependency-free; main.cpp turns these into runtime configs.
 #pragma once
 
 // ======================= LOCATION =======================
-// Your home position (decimal degrees) — the centre of the radar.
-#define HOME_LAT           51.4700
-#define HOME_LON           -0.4500
-#define HOME_ELEV_FT       0.0      // your altitude above sea level (feet)
-
-// Compass heading (deg) the face looks at when the pan servo is centred.
-// 0=North, 90=East, 180=South, 270=West. Match how StackChan physically sits.
-#define HOME_HEADING_DEG   0.0
+// HOME_LAT, HOME_LON, HOME_ELEV_FT and HOME_HEADING_DEG are defined in
+// include/secrets.h (git-ignored) to keep your location private. See
+// include/secrets.example.h for the template and how to find each value.
 
 // ======================= RANGES =========================
 #define RADAR_RANGE_NM     60.0     // outer ring distance drawn on screen
