@@ -14,6 +14,7 @@ class Tracker {
     double minAltFt        = 500.0;       // ignore ground clutter / very low
     double maxSeenSec      = 30.0;        // ignore stale positions
     double switchMarginNm  = 3.0;         // hysteresis: rival must beat current by this
+    uint32_t minDwellMs    = 30000;       // minimum hold time before switching targets
     double maxStepDeg      = 4.0;         // servo rate limit per update
     double deadbandDeg     = 0.7;         // ignore sub-degree jitter
     double neutralPanDeg   = 90.0;        // resting pan when idle
@@ -22,6 +23,7 @@ class Tracker {
 
   struct Status {
     bool   hasTarget = false;
+    bool   targetChanged = false; // true only on the frame a new target is selected
     char   targetHex[8] = {0};
     char   targetFlight[10] = {0};
     double panDeg = 90.0, tiltDeg = 60.0;        // commanded (after rate-limit step)
@@ -37,6 +39,7 @@ class Tracker {
     pan_  = c.neutralPanDeg;
     tilt_ = c.neutralTiltDeg;
     currentHex_[0] = '\0';
+    currentSinceMs_ = 0;
   }
 
   double panDeg() const { return pan_; }
@@ -54,6 +57,7 @@ class Tracker {
 
     if (!enabled) {
       currentHex_[0] = '\0';
+      currentSinceMs_ = 0;
       stepToNeutral();
       st.panDeg = pan_; st.tiltDeg = tilt_;
       st.targetPanDeg = cfg_.neutralPanDeg; st.targetTiltDeg = cfg_.neutralTiltDeg;
@@ -82,9 +86,10 @@ class Tracker {
       ++n;
     }
 
-    int sel = pointing::selectTarget(cands, n, currentHex_, cfg_.switchMarginNm);
+    int sel = selectTarget(cands, n, nowMs);
     if (sel < 0) {                 // nothing trackable -> ease to neutral
       currentHex_[0] = '\0';
+      currentSinceMs_ = 0;
       stepToNeutral();
       st.panDeg = pan_; st.tiltDeg = tilt_;
       st.targetPanDeg = cfg_.neutralPanDeg; st.targetTiltDeg = cfg_.neutralTiltDeg;
@@ -95,13 +100,16 @@ class Tracker {
     pointing::PointingSolution sol =
         pointing::solve(tgt->bearingDeg, tgt->altFt, tgt->distNm, cfg_.point);
 
+    const bool changed = !pointing::sameHex(currentHex_, tgt->hex);
     std::strncpy(currentHex_, tgt->hex, sizeof(currentHex_) - 1);
     currentHex_[sizeof(currentHex_) - 1] = '\0';
+    if (changed || currentSinceMs_ == 0) currentSinceMs_ = nowMs;
 
     pan_  = pointing::stepToward(pan_,  sol.panDeg,  cfg_.maxStepDeg, cfg_.deadbandDeg);
     tilt_ = pointing::stepToward(tilt_, sol.tiltDeg, cfg_.maxStepDeg, cfg_.deadbandDeg);
 
     st.hasTarget = true;
+    st.targetChanged = changed;
     std::strncpy(st.targetHex, tgt->hex, sizeof(st.targetHex) - 1);
     std::strncpy(st.targetFlight, tgt->flight, sizeof(st.targetFlight) - 1);
     st.panDeg = pan_; st.tiltDeg = tilt_;
@@ -112,6 +120,39 @@ class Tracker {
   }
 
  private:
+  int selectTarget(const pointing::Candidate* cands, int n, uint32_t nowMs) const {
+    int    nearestReachableIdx  = -1;
+    double nearestReachableDist = 1e18;
+    int    currentIdx           = -1;
+
+    for (int i = 0; i < n; ++i) {
+      const pointing::Candidate& c = cands[i];
+      if (!c.valid || !c.hex || c.hex[0] == '\0') continue;
+      if (currentHex_[0] && pointing::sameHex(c.hex, currentHex_)) currentIdx = i;
+      if (c.reachable && c.distNm < nearestReachableDist) {
+        nearestReachableDist = c.distNm;
+        nearestReachableIdx = i;
+      }
+    }
+
+    const bool dwellActive =
+        cfg_.minDwellMs > 0 && currentSinceMs_ != 0 &&
+        (uint32_t)(nowMs - currentSinceMs_) < cfg_.minDwellMs;
+    // Dwell is about identity stability. Keep the current contact while it is
+    // still valid, even if heading/reachability wobbles briefly near a pan edge.
+    if (currentIdx >= 0 && dwellActive) return currentIdx;
+
+    if (nearestReachableIdx < 0) return -1;                  // nothing trackable
+    if (currentIdx < 0) return nearestReachableIdx;          // current target gone
+    if (!cands[currentIdx].reachable) return nearestReachableIdx;
+
+    if (nearestReachableIdx != currentIdx &&
+        nearestReachableDist + cfg_.switchMarginNm < cands[currentIdx].distNm) {
+      return nearestReachableIdx;
+    }
+    return currentIdx;
+  }
+
   void stepToNeutral() {
     pan_  = pointing::stepToward(pan_,  cfg_.neutralPanDeg,  cfg_.maxStepDeg, cfg_.deadbandDeg);
     tilt_ = pointing::stepToward(tilt_, cfg_.neutralTiltDeg, cfg_.maxStepDeg, cfg_.deadbandDeg);
@@ -125,4 +166,5 @@ class Tracker {
   double pan_  = 90.0;
   double tilt_ = 60.0;
   char   currentHex_[8] = {0};
+  uint32_t currentSinceMs_ = 0;
 };

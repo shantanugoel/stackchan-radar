@@ -35,8 +35,10 @@ leaves range or a closer one takes over.
 - **Per-contact detail**: callsign, flight level, heading vector; the nearest
   few contacts are labelled to avoid clutter.
 - **Toggleable head-tracking** (tap the top head touch panel): smooth, rate-limited pan/tilt
-  toward the nearest *reachable* aircraft, with **hysteresis** so the head
-  doesn't twitch between targets, and an amber **target reticle** on screen.
+  toward the nearest *reachable* aircraft, with **hysteresis** and a configurable
+  target dwell time so the head doesn't twitch between close targets.
+- **Tracking announcements**: StackChan says `Now tracking <callsign>` whenever
+  it locks a new aircraft.
 - **Hardware-safe**: the tilt servo is hard-clamped to 5–85°, NaN/∞ servo
   commands are rejected, and tracking boots **OFF**.
 - **Robust networking**: streaming JSON parse (never buffers the >100 KB
@@ -110,8 +112,9 @@ cp include/secrets.example.h include/secrets.h
   the scope but skipped for tracking (HUD shows `TRK ON*` when the best target is
   out of pan reach).
 
-Other non-private tunables (ranges, poll interval, servo pins/limits, sweep
-speed, CRT effects) are in `include/config.h`.
+Other non-private tunables (ranges, poll interval, servo pins/limits, tracking
+dwell time, announcement volume, sweep speed, CRT effects) are in
+`include/config.h`.
 
 ### 2. Heading source — manual, auto (IMU), or readout helper
 
@@ -150,6 +153,9 @@ pio device monitor      # serial logs @ 115200
 - The scope starts sweeping as soon as WiFi connects and data arrives.
 - **Short tap the top head touch panel** toggles head-tracking
   (`TRK OFF` ↔ `TRK ON`). When switched off, the head eases back to front/home.
+- When tracking locks a new aircraft, StackChan announces the callsign. The
+  default minimum lock time before switching to another reachable target is 30s
+  (`TRACK_MIN_DWELL_MS`).
 - **Short tap on the heading readout** (top strip) cycles the heading mode
   (MANUAL → AUTO → READOUT), remembered across reboots.
 - **Long press** starts IMU magnetometer calibration (in AUTO/READOUT modes).
@@ -172,7 +178,7 @@ response** (`native_test/fixtures/adsb_sample.json`).
 ```
 [core]    160 passed, 0 failed
 [admit]    12 passed, 0 failed
-[tracker]  15 passed, 0 failed
+[tracker]  20 passed, 0 failed
 [parser]   50 passed, 0 failed
 ```
 
@@ -202,6 +208,8 @@ adsb.fi /v3 ──HTTPS──▶ adsb_client ──stream──▶ adsb_parser �
   (handles `alt_baro:"ground"`, missing fields, `dir`/`dst` fallback to
   lat/lon). Pure, unit-tested.
 - **`src/tracker.h`** — stateful controller wiring it together. Pure, tested.
+- **`src/track_announcer.*`** — non-blocking speech queue for target-change
+  announcements through the built-in M5 speaker.
 - **`src/heading.h`** — tilt-compensated IMU compass math + body-heading estimate
   (backs out the pan offset) + wrap-safe low-pass. Pure, unit-tested.
 - **`src/compass.*`** — M5Unified IMU wrapper: magnetometer heading + figure-8

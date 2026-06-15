@@ -26,6 +26,7 @@
 #include "radar.h"
 #include "compass.h"
 #include "heading.h"
+#include "track_announcer.h"
 
 namespace {
 AircraftStore g_store;
@@ -35,6 +36,7 @@ AdsbClient    g_adsb;
 Radar         g_radar;
 RadarNet      g_net;
 Compass       g_compass;
+TrackAnnouncer g_announcer;
 
 bool     g_tracking      = TRACKING_DEFAULT_ON;
 bool     g_radarOk       = false;
@@ -69,6 +71,7 @@ Tracker::Config makeTrackerConfig() {
   c.minAltFt       = MIN_TRACK_ALT_FT;
   c.maxSeenSec     = MAX_SEEN_SEC;
   c.switchMarginNm = SWITCH_MARGIN_NM;
+  c.minDwellMs     = TRACK_MIN_DWELL_MS;
   c.maxStepDeg     = SERVO_MAX_STEP_DEG;
   c.deadbandDeg    = SERVO_DEADBAND_DEG;
   c.neutralPanDeg  = SERVO_X_CENTER_DEG;
@@ -125,6 +128,7 @@ void setup() {
 
   splash("Booting...");
   g_servo.begin();              // attaches + commands a safe pose immediately
+  g_announcer.begin();
 
   splash("Connecting WiFi...");
   connectWifi();
@@ -281,4 +285,7 @@ void loop() {
   }
 
   g_radar.render(g_store, st, g_net, now);
+  if (st.hasTarget && st.targetChanged) {
+    g_announcer.announce(st.targetFlight, st.targetHex);
+  }
 }

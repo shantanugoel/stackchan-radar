@@ -65,11 +65,16 @@
 
 // ======================= MOTION =========================
 #define SWITCH_MARGIN_NM   3.0      // hysteresis: rival must be this much closer
+#define TRACK_MIN_DWELL_MS 30000UL  // hold a reachable target before switching
 #define SERVO_MAX_STEP_DEG 4.0      // per control tick (lower = slower/smoother)
 #define SERVO_DEADBAND_DEG 0.7      // ignore sub-degree jitter
 
 // Tracking is OFF at boot for safety. Tap the top head touch panel to toggle it.
 #define TRACKING_DEFAULT_ON false
+
+// ======================= AUDIO ==========================
+#define TRACK_ANNOUNCE_ENABLED 1    // say "Now tracking <callsign>" on new lock
+#define TRACK_ANNOUNCE_VOLUME  140  // M5 speaker volume, 0..255
 
 // ======================= HEADING SOURCE =================
 // How the "home heading" (compass bearing the face points when pan is centred)

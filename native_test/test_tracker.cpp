@@ -16,6 +16,7 @@ static Tracker::Config snapCfg() {
   c.point.homeHeadingDeg = 0; c.point.panCenterDeg = 90;
   c.point.panMinDeg = 0; c.point.panMaxDeg = 180;
   c.maxTrackNm = 60; c.minAltFt = 500; c.maxSeenSec = 30; c.switchMarginNm = 3;
+  c.minDwellMs = 0;
   c.maxStepDeg = 1000; c.deadbandDeg = 0;   // snap instantly for deterministic checks
   c.neutralPanDeg = 90; c.neutralTiltDeg = 60;
   return c;
@@ -49,6 +50,43 @@ int main() {
     c->distNm = 1;                               // 1+3=4 < 5 -> switch to ccc
     st = tk.update(s, true, NOW);
     CHECK(std::strcmp(st.targetHex, "ccc") == 0);
+  }
+  // Dwell: keep a reachable current target for the configured minimum hold time.
+  {
+    auto cfg = snapCfg();
+    cfg.minDwellMs = 30000;
+    cfg.maxSeenSec = 120;
+    AircraftStore s; Tracker tk; tk.begin(cfg);
+    put(s, "bbb", 90, 5, 30000, 0, NOW);
+    auto st = tk.update(s, true, NOW);             // lock bbb
+    CHECK(st.targetChanged);
+    put(s, "ccc", 45, 1, 30000, 0, NOW);           // much closer, but dwell active
+    st = tk.update(s, true, NOW + 10000);
+    CHECK(std::strcmp(st.targetHex, "bbb") == 0);
+    CHECK(!st.targetChanged);
+    st = tk.update(s, true, NOW + 31000);           // dwell expired -> margin can switch
+    CHECK(std::strcmp(st.targetHex, "ccc") == 0);
+    CHECK(st.targetChanged);
+  }
+  // Dwell applies to identity, not just reachability: don't switch immediately
+  // if the current contact wobbles outside the pan limit.
+  {
+    auto cfg = snapCfg();
+    cfg.minDwellMs = 30000;
+    cfg.maxSeenSec = 120;
+    AircraftStore s; Tracker tk; tk.begin(cfg);
+    Aircraft* b = put(s, "bbb", 90, 5, 30000, 0, NOW);
+    auto st = tk.update(s, true, NOW);             // lock bbb
+    CHECK(st.targetChanged);
+    b->bearingDeg = 200;                            // now valid but unreachable
+    put(s, "ccc", 45, 1, 30000, 0, NOW);           // reachable and much closer
+    st = tk.update(s, true, NOW + 10000);
+    CHECK(std::strcmp(st.targetHex, "bbb") == 0);
+    CHECK(!st.targetChanged);
+    CHECK(!st.reachable);
+    st = tk.update(s, true, NOW + 31000);
+    CHECK(std::strcmp(st.targetHex, "ccc") == 0);
+    CHECK(st.targetChanged);
   }
   // Disabled -> eases to neutral, no target
   {
