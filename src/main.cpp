@@ -11,6 +11,7 @@
 #include <Arduino.h>
 #include <M5Unified.h>
 #include <WiFi.h>
+#include <Preferences.h>
 
 #include "config.h"
 #include "secrets.h"
@@ -42,6 +43,10 @@ double   g_autoHeading     = HOME_HEADING_DEG;  // filtered body heading estimat
 bool     g_autoHeadingInit = false;
 uint32_t g_pressStartMs    = 0;
 bool     g_pressActive     = false;
+bool     g_pressVoid       = false;  // ignore a press that began during calibration
+int16_t  g_pressY          = 0;      // press location (to pick a touch zone)
+int      g_headingMode     = HEADING_MODE;  // runtime-switchable; default from config.h
+Preferences g_prefs;
 
 Tracker::Config makeTrackerConfig() {
   Tracker::Config c;
@@ -87,6 +92,21 @@ void connectWifi() {
     delay(250);
   }
 }
+
+// Apply the current heading mode: in MANUAL/READOUT the tracker uses the fixed
+// HOME_HEADING_DEG; in AUTO it is overwritten by the IMU estimate each frame.
+void applyHeadingMode() {
+  g_net.headingMode = g_headingMode;
+  g_autoHeadingInit = false;  // re-snap the filter on the next sample
+  if (g_headingMode != HEADING_MODE_AUTO) g_tracker.setHomeHeading(HOME_HEADING_DEG);
+}
+
+// Cycle MANUAL -> AUTO -> READOUT -> ... and persist the choice to flash (NVS).
+void cycleHeadingMode() {
+  g_headingMode = (g_headingMode + 1) % 3;
+  g_prefs.putUChar("hmode", (uint8_t)g_headingMode);
+  applyHeadingMode();
+}
 }  // namespace
 
 void setup() {
@@ -109,7 +129,12 @@ void setup() {
       RADAR_RANGE_NM > MAX_TRACK_NM ? RADAR_RANGE_NM : MAX_TRACK_NM;
   g_adsb.begin(HOME_LAT, HOME_LON, API_FETCH_NM, storeRangeNm);
 
-  g_net.headingMode = HEADING_MODE;
+  // Heading mode is runtime-switchable (tap the heading readout) and remembered
+  // across reboots; config.h HEADING_MODE is just the factory default.
+  g_prefs.begin("scradar", false);
+  int saved = g_prefs.getUChar("hmode", (uint8_t)HEADING_MODE);
+  g_headingMode = (saved >= 0 && saved <= 2) ? saved : HEADING_MODE;
+  applyHeadingMode();
 
   g_radarOk = g_radar.begin();
   if (!g_radarOk) {
@@ -124,22 +149,33 @@ void setup() {
 void loop() {
   M5.update();
   const uint32_t now = millis();
-  const int kHeadingMode = HEADING_MODE;
 
   // Input (every loop, before the frame limiter so nothing is dropped):
-  //   short tap  -> toggle tracking;  long press -> start IMU calibration.
+  //   short tap on the top HUD strip -> cycle heading mode
+  //   short tap elsewhere            -> toggle tracking
+  //   long press                     -> start IMU calibration (in AUTO/READOUT)
   {
     auto td = M5.Touch.getDetail();
-    const bool imuMode = (kHeadingMode != HEADING_MODE_MANUAL) && g_compass.available();
-    if (td.wasPressed()) { g_pressStartMs = now; g_pressActive = true; }
+    const bool imuMode = (g_headingMode != HEADING_MODE_MANUAL) && g_compass.available();
+    if (td.wasPressed()) {
+      g_pressStartMs = now;
+      g_pressActive  = true;
+      g_pressVoid    = g_compass.calibrating();  // a press begun during cal is ignored
+      g_pressY       = td.y;
+    }
     if (g_pressActive && !td.isPressed()) {
       g_pressActive = false;
       const uint32_t dur = now - g_pressStartMs;
-      if (g_compass.calibrating()) {
-        // ignore input while calibrating
-      } else if (dur >= 800 && imuMode) {
-        g_compass.startCalibration(MAG_CALIB_SECONDS * 1000, now);
-      } else if (g_radarOk) {
+      if (g_pressVoid || g_compass.calibrating()) {
+        // ignore: press overlapped a calibration
+      } else if (dur >= 800) {
+        if (imuMode) {            // long press starts calibration (only if it can)
+          g_tracking = false;     // don't auto-resume tracking when cal ends
+          g_compass.startCalibration(MAG_CALIB_SECONDS * 1000, now);
+        }
+      } else if (g_pressY < 16) {  // short tap on the heading/HUD strip -> cycle mode
+        cycleHeadingMode();
+      } else if (g_radarOk) {      // short tap on the scope -> toggle tracking
         g_tracking = !g_tracking;
       }
     }
@@ -153,18 +189,40 @@ void loop() {
   g_lastFrameMs = now;
 
   // IMU compass: derive the body heading and (in AUTO) feed it to the tracker.
-  if (kHeadingMode != HEADING_MODE_MANUAL && g_compass.available()) {
+  if (g_headingMode != HEADING_MODE_MANUAL && g_compass.available()) {
     g_compass.update();
-    if (g_compass.magValid()) {
+    // Do NOT feed the filter while calibrating (the user is rotating the device
+    // and M5Unified is actively adjusting offsets).
+    if (!g_compass.calibrating() && g_compass.magValid()) {
       const double body = heading::bodyFromImu(g_compass.faceHeadingDeg(),
                                                g_servo.lastPan(),
                                                SERVO_X_CENTER_DEG, SERVO_X_SIGN);
       if (!g_autoHeadingInit) { g_autoHeading = body; g_autoHeadingInit = true; }
       else g_autoHeading = heading::lowpass(g_autoHeading, body, HEADING_FILTER_ALPHA);
-      if (kHeadingMode == HEADING_MODE_AUTO) g_tracker.setHomeHeading(g_autoHeading);
+      if (g_headingMode == HEADING_MODE_AUTO) g_tracker.setHomeHeading(g_autoHeading);
     }
   }
+  const bool wasCalibrating = g_compass.calibrating();
   g_compass.service(now);  // finalizes calibration when its timer expires
+  if (wasCalibrating && !g_compass.calibrating()) {
+    g_autoHeadingInit = false;  // snap cleanly to the first post-calibration sample
+  }
+
+  // Heading/calibration HUD state.
+  g_net.headingMode = g_headingMode;
+  g_net.tracking = g_tracking;
+  g_net.magValid = g_compass.magValid();
+  g_net.calibrating = g_compass.calibrating();
+  g_net.calibSecLeft = g_compass.secondsLeft(now);
+  g_net.headingDeg = (g_headingMode != HEADING_MODE_MANUAL && g_compass.magValid())
+                         ? g_autoHeading : g_tracker.homeHeading();
+
+  // While calibrating: freeze the head and show the calibration screen — and do
+  // it BEFORE any (blocking) network work so calibration stays responsive.
+  if (g_compass.calibrating()) {
+    g_radar.render(g_store, Tracker::Status{}, g_net, now);
+    return;
+  }
 
   // WiFi keep-alive.
   if (WiFi.status() != WL_CONNECTED && now - g_lastWifiTryMs > 5000) {
@@ -193,18 +251,6 @@ void loop() {
   // Expire stale contacts every frame so the scope reflects reality.
   g_store.ageOut(now, AIRCRAFT_TTL_MS);
   g_net.contacts = g_store.count();
-  g_net.tracking = g_tracking;
-  g_net.magValid = g_compass.magValid();
-  g_net.calibrating = g_compass.calibrating();
-  g_net.calibSecLeft = g_compass.secondsLeft(now);
-  g_net.headingDeg = (kHeadingMode != HEADING_MODE_MANUAL && g_compass.magValid())
-                         ? g_autoHeading : g_tracker.homeHeading();
-
-  // While calibrating, freeze the head and show the calibration screen.
-  if (g_compass.calibrating()) {
-    g_radar.render(g_store, Tracker::Status{}, g_net, now);
-    return;
-  }
 
   // Control: select/track target and move the head (servo layer re-clamps).
   Tracker::Status st = g_tracker.update(g_store, g_tracking, now);

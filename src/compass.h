@@ -8,11 +8,10 @@ class Compass {
  public:
   void begin();                                  // detect IMU, load saved offsets
   bool available() const { return available_; }  // IMU present
-  bool magValid()  const { return magValid_; }   // magnetometer producing data
+  bool magValid()  const;                        // magnetometer producing fresh data
 
   void   update();                               // read IMU, refresh heading
   double faceHeadingDeg() const { return faceHeading_; }  // 0..360 (offset/invert applied)
-
   // Figure-8 magnetometer calibration: rotate the device while this runs.
   void startCalibration(uint32_t durationMs, uint32_t nowMs);
   void service(uint32_t nowMs);                  // call each loop; finalizes + saves
@@ -24,5 +23,6 @@ class Compass {
   bool     magValid_   = false;
   bool     calibrating_ = false;
   uint32_t calibEndMs_ = 0;
+  uint32_t lastMagMs_  = 0;
   double   faceHeading_ = 0.0;
 };

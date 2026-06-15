@@ -118,9 +118,12 @@ How the firmware knows which way the face points (`HEADING_MODE` in
 | `HEADING_MODE_MANUAL` | Uses `HOME_HEADING_DEG` from `secrets.h`. Most predictable; no IMU involved. |
 | `HEADING_MODE_READOUT` | Tracks using the manual value **but shows the live IMU heading** on the HUD so you can measure the right number and paste it into `secrets.h`. |
 
-The HUD shows `HDG nnn AUT/MAN/IMU`. In any IMU mode, **long-press the screen**
-to run a **figure-8 magnetometer calibration** (rotate StackChan slowly for a
-few seconds; the result is saved to flash and reloaded on boot).
+The HUD shows `HDG nnn AUT/MAN/IMU`. **Tap the heading readout (top strip) to
+cycle the mode at runtime** — MANUAL → AUTO → READOUT — and the choice is saved
+to flash (so `HEADING_MODE` in `config.h` is just the power-on default). In any
+IMU mode, **long-press the screen** to run a **figure-8 magnetometer
+calibration** (rotate StackChan slowly for a few seconds; the result is saved to
+flash and reloaded on boot).
 
 Because the magnetometer's absolute orientation/sign depends on the build and is
 disturbed by the servos/speaker, two trims are provided: `HEADING_OFFSET_DEG`
@@ -139,8 +142,10 @@ pio device monitor      # serial logs @ 115200
 ### 4. Use it
 
 - The scope starts sweeping as soon as WiFi connects and data arrives.
-- **Short tap** the touchscreen to toggle head-tracking (`TRK OFF` ↔ `TRK ON`).
-- **Long press** to start IMU magnetometer calibration (in AUTO/READOUT modes).
+- **Short tap on the scope** toggles head-tracking (`TRK OFF` ↔ `TRK ON`).
+- **Short tap on the heading readout** (top strip) cycles the heading mode
+  (MANUAL → AUTO → READOUT), remembered across reboots.
+- **Long press** starts IMU magnetometer calibration (in AUTO/READOUT modes).
 - The bottom HUD shows contact count, the tracked/nearest target
   (callsign, distance, bearing, elevation), WiFi state, and the data source;
   the top HUD shows the live heading + source.

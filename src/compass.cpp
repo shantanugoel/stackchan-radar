@@ -16,8 +16,12 @@ void Compass::update() {
   if (!available_) return;
   auto mask = M5.Imu.update();
   if (!mask) return;
-  if ((uint32_t)mask & (uint32_t)m5::IMU_Class::sensor_mask_mag) magValid_ = true;
-  if (!magValid_) return;
+  // Only (re)compute heading on a FRESH magnetometer sample — accel-only updates
+  // would otherwise recompute with stale mag data.
+  const bool magNow = ((uint32_t)mask & (uint32_t)m5::IMU_Class::sensor_mask_mag) != 0;
+  if (!magNow) return;
+  magValid_ = true;
+  lastMagMs_ = millis();
 
   auto d = M5.Imu.getImuData();
   double h = heading::tiltCompensatedHeading(d.accel.x, d.accel.y, d.accel.z,
@@ -28,6 +32,11 @@ void Compass::update() {
   h += HEADING_OFFSET_DEG;
   h = std::fmod(std::fmod(h, 360.0) + 360.0, 360.0);
   faceHeading_ = h;
+}
+
+bool Compass::magValid() const {
+  // Considered valid only if a magnetometer sample arrived recently.
+  return magValid_ && (uint32_t)(millis() - lastMagMs_) < 3000u;
 }
 
 void Compass::startCalibration(uint32_t durationMs, uint32_t nowMs) {
